@@ -1,10 +1,11 @@
 const db = require('../db');
 const axios = require('axios');
-const { deepParse, convertCurrency, calculateUserChargeAmount } = require('../utils/decodeJWT');
+const { deepParse, convertCurrency, calculateUserChargeAmount, roundMoney } = require('../utils/decodeJWT');
 const { callEvent } = require('../socket');
 const { RtcTokenBuilder, RtcRole } = require('agora-access-token');
 const { getCurrencySymbolByCurrency } = require('../utils/countryCurrencyMap');
 const { consumeUserOfferRemaining } = require('../utils/userOfferBalance');
+const { getUserRateMultiplier, applyRateMultiplier } = require('../utils/rateMultiplier');
 require('dotenv').config();
 
 const AGORA_APP_ID = process.env.AGORA_APP_ID;
@@ -96,9 +97,9 @@ function formatOrderRow(order) {
         remedy_id: order.remedy_id,
         pooja_name: order.pooja_name,
         pooja_type: order.pooja_type || null,
-        amount: Number(order.amount),
-        discount: Number(order.discount || 0),
-        final_amount: Number(order.final_amount),
+        amount: roundMoney(order.amount),
+        discount: roundMoney(order.discount || 0),
+        final_amount: roundMoney(order.final_amount),
         currency: order.currency,
         join_mode: order.join_mode,
         status: order.status,
@@ -122,7 +123,7 @@ function formatOrderRow(order) {
         completed_at: order.completed_at,
         cancelled_at: order.cancelled_at,
         created_at: order.created_at,
-        ashirvad_amount: order.ashirvad_amount,
+        ashirvad_amount: roundMoney(order.ashirvad_amount || 0),
         is_ashirvad: order.is_ashirvad,
     };
 }
@@ -475,11 +476,24 @@ async function createOrder(req, res) {
             ashirvadAmtInr = Number(setting?.ashirvad_price || 0);
         }
 
-        // wallet cut: (inr / pandit_inr_rate) * user_inr_rate
-        const finalCharge = calculateUserChargeAmount(finalAmountInr, panditInrRate, userInrRate);
-        const ashirvadCharge = calculateUserChargeAmount(ashirvadAmtInr, panditInrRate, userInrRate);
-        const amt = calculateUserChargeAmount(amount, panditInrRate, userInrRate);
-        const less = calculateUserChargeAmount(discount, panditInrRate, userInrRate);
+        // wallet cut: (inr / pandit_inr_rate) * user_inr_rate, then user rate multiplier
+        const rateMultiplier = getUserRateMultiplier(user);
+        const finalCharge = applyRateMultiplier(
+            calculateUserChargeAmount(finalAmountInr, panditInrRate, userInrRate),
+            rateMultiplier
+        );
+        const ashirvadCharge = applyRateMultiplier(
+            calculateUserChargeAmount(ashirvadAmtInr, panditInrRate, userInrRate),
+            rateMultiplier
+        );
+        const amt = applyRateMultiplier(
+            calculateUserChargeAmount(amount, panditInrRate, userInrRate),
+            rateMultiplier
+        );
+        const less = applyRateMultiplier(
+            calculateUserChargeAmount(discount, panditInrRate, userInrRate),
+            rateMultiplier
+        );
         const totalCharge = Number(finalCharge) + Number(ashirvadCharge);
 
         if (Number(user?.balance) < totalCharge) {

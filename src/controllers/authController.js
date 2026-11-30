@@ -5,7 +5,7 @@ const jwt = require('jsonwebtoken');
 require('dotenv').config();
 const { validationResult } = require('express-validator');
 const { encrypt } = require("../utils/crypto")
-const { checkOrders, isValidMobile, generateLoginResponse } = require('../utils/decodeJWT');
+const { checkOrders, isValidMobile, generateLoginResponse, roundMoney } = require('../utils/decodeJWT');
 const axios = require('axios');
 const { sendTwilioSMS } = require('../utils/twilioSms');
 const { setCache } = require('../config/redisClient');
@@ -204,6 +204,9 @@ async function login(req, res) {
         if (user && user?.status == 'inactive') {
             return res.status(400).json({ success: false, message: 'Oops! Your account is inactive right now. Please contact support.' });
         }
+        if (user && device_id) {
+            await db('users').where({ id: user.id }).update({ device_id });
+        }
         let newMobile = mobile
         console.log("mobile.length", mobile.length);
         if (mobile.length == 12 && country_code == "+91") {
@@ -302,6 +305,9 @@ async function verifyOtp(req, res) {
         if (mode) {
             upd.mode = mode
         }
+        if (device_id) {
+            upd.device_id = device_id;
+        }
         let set_id = ad_set_id ?? referrer ?? null;
 
         if (set_id != null) {
@@ -351,6 +357,7 @@ async function verifyOtp(req, res) {
                 ad_id,
                 mode,
                 version,
+                device_id: device_id || null,
                 is_free_order_available: true,
                 default_currency: currency,
                 permanent_currency: currency,
@@ -390,6 +397,9 @@ async function socialUrl(req, res) {
 async function getSettings(req, res) {
     try {
         const setting = await db('settings').select('facebook', 'x', 'instagram', 'youtube', 'linkedin', 'ios_version', 'android_version', 'agora_app_id', 'agora_certificate', 'google_map_key', 'pandit_app_url', 'upload_base_url', 'user_response_time', 'call_type', 'map_api_key', 'is_live_enabled', 'min_minutes_required_balance', 'ashirvad_price', 'enable_ios_gift').first();
+        if (setting) {
+            setting.ashirvad_price = roundMoney(setting.ashirvad_price);
+        }
         return res.status(200).json({ success: true, data: setting, message: 'get config Successfully' });
     } catch (err) {
         console.error(err);
@@ -523,6 +533,9 @@ async function googleLogin(req, res) {
         if (mode) {
             upd.mode = mode;
         }
+        if (device_id) {
+            upd.device_id = device_id;
+        }
 
         let set_id = ad_set_id ? ad_set_id : referrer || null;
         if (set_id != null) {
@@ -564,6 +577,7 @@ async function googleLogin(req, res) {
                 version: version || null,
                 utm_source: utm_source || null,
                 ad_id: ad_id || null,
+                device_id: device_id || null,
                 permanent_currency: currency,
                 default_currency: currency,
                 ad_set_id: set_id != null && isNumber(set_id) ? Number(set_id) : null,
@@ -698,6 +712,9 @@ async function appleLogin(req, res) {
         if (mode) {
             upd.mode = mode;
         }
+        if (device_id) {
+            upd.device_id = device_id;
+        }
 
         let set_id = ad_set_id ? ad_set_id : referrer || null;
         if (set_id != null) {
@@ -742,6 +759,7 @@ async function appleLogin(req, res) {
                 permanent_currency: currency,
                 default_currency: currency,
                 ad_id: ad_id || null,
+                device_id: device_id || null,
                 ad_set_id: set_id != null && isNumber(set_id) ? Number(set_id) : null,
             };
             [existing] = await db('users').insert(insertRow).returning([

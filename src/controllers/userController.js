@@ -1,7 +1,7 @@
 const FormData = require('form-data');
 const db = require('../db');
 const axios = require('axios');
-const { decodeJWT, convertCurrency } = require('../utils/decodeJWT');
+const { decodeJWT, convertCurrency, roundMoney } = require('../utils/decodeJWT');
 
 require('dotenv').config();
 
@@ -11,6 +11,7 @@ const { getCurrencySymbolByCurrency, getCurrencyIconByCurrency } = require('../u
 const { notifyPanditsOnNewUserProfile } = require('../utils/newUserPanditNotify');
 const { createUniqueReferralCode } = require('../utils/referral');
 const { creditUserCoin, claimScratchCard, getIstDateStr, formatDateOnly, daysBetween } = require('../utils/userCoins');
+const { getUserRateMultiplier, applyRateMultiplier } = require('../utils/rateMultiplier');
 
 async function makeAvtarString(user, gender) {
     if (!user || !gender) return null;
@@ -60,6 +61,8 @@ async function getProfile(req, res) {
     if (!user) return res.status(400).json({ success: false, message: 'Please enter correct user.' });
     user.language = user?.language ? JSON.parse(user?.language) : [];
     user.my_interest = user?.my_interest ? JSON.parse(user?.my_interest) : [];
+    user.balance = roundMoney(user?.balance);
+    user.offer_amount = roundMoney(user?.offer_amount);
     return res.status(200).json({ success: true, data: user, message: 'Profile get Successfully' });
 }
 
@@ -205,16 +208,17 @@ async function updateProfile(req, res) {
 async function getBalance(req, res) {
     const user = await db('users')
         .where('id', req?.userId)
-        .select('balance', 'default_currency', 'permanent_currency', 'offer_amount')
+        .select('balance', 'default_currency', 'permanent_currency', 'offer_amount', 'rate_multiplier')
         .first();
     if (!user) return res.status(400).json({ success: false, message: 'Please enter correct user.' });
     const currency = user?.default_currency
     const currencyData = await db('currency').select('currency_name', 'user_inr_rate').where({ currency_name: currency }).first();
 
-    const balance = await convertCurrency(user?.balance, (currencyData?.user_inr_rate || 1));
-    user.balance = balance;
+    user.balance = convertCurrency(user?.balance, (currencyData?.user_inr_rate || 1));
+    user.offer_amount = roundMoney(user?.offer_amount);
     const symbol = getCurrencySymbolByCurrency(currency)
     user.currency = symbol;
+    user.rate_multiplier = getUserRateMultiplier(user);
 
     return res.status(200).json({ success: true, data: user, message: 'Profile get Successfully' });
 }
@@ -335,10 +339,11 @@ async function getRecharge(req, res) {
         const recharges = await db('recharges')
             .whereIn('recharge_number', [1111, rechargeNo])
             .whereNull('deleted_at');
+        // console.log("recharges", recharges);
         const matchedRecharge =
             recharges.find(r => r.recharge_number === rechargeNo) ||
             recharges.find(r => r.recharge_number === 1111);
-
+        // console.log("matchedRecharge", matchedRecharge);
         if (!matchedRecharge) {
             return res.status(200).json({
                 success: true,
@@ -347,11 +352,12 @@ async function getRecharge(req, res) {
             });
         }
         const userDetail = await db('users').where({ id: Number(req.userId) }).first();
+
         const amounts = matchedRecharge?.amounts[userDetail?.default_currency || 'INR'] || [];
         const symbol = getCurrencySymbolByCurrency(userDetail?.default_currency || 'INR')
 
         const currencyDetail = await db('currency').where({ currency_name: userDetail?.default_currency || 'INR' }).first();
-        let gst = Number(currencyDetail?.user_tax_percentage || 0)
+        let gst = roundMoney(currencyDetail?.user_tax_percentage || 0)
         let taxDetail = 'GST'
         if (userDetail?.default_currency != 'INR') {
             taxDetail = 'VAT'
@@ -419,11 +425,11 @@ async function getRechargeBanner(req, res) {
                         status: order.status ?? null,
                         type: order.type ?? null,
                         isAccept: order.is_accept ?? null,
-                        rate: order.rate ?? null,
+                        rate: order.rate != null ? roundMoney(order.rate) : null,
                         endTime: order.end_time ? new Date(order.end_time).toISOString() : null,
                         startTime: order.start_time ? new Date(order.start_time).toISOString() : null,
                         duration: order.duration ?? null,
-                        deduction: order.deduction ?? null,
+                        deduction: order.deduction != null ? roundMoney(order.deduction) : null,
                         deletedAt: order.deleted_at ? new Date(order.deleted_at).toISOString() : null,
                         createdAt: order.created_at ? new Date(order.created_at).toISOString() : null,
                         profileId: order.profile_id ?? null,
@@ -535,7 +541,7 @@ async function getUserCoins(req, res) {
         const [user, usercoins, settings] = await Promise.all([
             db('users').where({ id: req.userId }).select('coin').first(),
             db('usercoins').where({ user_id: req.userId }).first(),
-            db('settings').select('coin_streak_rewards', 'coin_all_activity_bonus','scratch_card_rewards').first(),
+            db('settings').select('coin_streak_rewards', 'coin_all_activity_bonus', 'scratch_card_rewards').first(),
         ]);
         let coin_streak_rewards = settings?.coin_streak_rewards ?? [];
         if (typeof coin_streak_rewards === 'string') {
@@ -576,7 +582,7 @@ async function getUserCoins(req, res) {
                 });
             }
         }
-       
+
         return res.status(200).json({
             success: true,
             data: {
@@ -758,12 +764,17 @@ async function getRecommendations(req, res) {
 
         const total = parseInt(count);
         const totalPages = Math.ceil(total / limit);
+        const results = (blogs || []).map((b) => ({
+            ...b,
+            main_price: roundMoney(b.main_price),
+            price: roundMoney(b.price),
+        }));
         const response = {
             page,
             limit,
             total,
             totalPages,
-            results: blogs
+            results
         };
 
         return res.status(200).json({
@@ -812,6 +823,8 @@ async function findIsFree(req, res) {
                 );
                 if (currencyItem) {
                     currencyItem.currency = getCurrencySymbolByCurrency(currencyItem?.currency)
+                    currencyItem.amount = roundMoney(currencyItem.amount)
+                    currencyItem.offer_amount = roundMoney(currencyItem.offer_amount)
                     response.is_offer = true
                     response.offer_detail = currencyItem
                 }
@@ -989,8 +1002,9 @@ async function updateCurrency(req, res) {
 
 async function getGiftList(req, res) {
     try {
-        const userDetail = await db('users').where({ id: Number(req.userId) }).select('default_currency').first();
+        const userDetail = await db('users').where({ id: Number(req.userId) }).select('default_currency', 'rate_multiplier').first();
         const currency = userDetail?.default_currency || 'INR'
+        const rateMultiplier = getUserRateMultiplier(userDetail);
         let result = await db('gifts')
             .whereRaw("(amount::jsonb)->>? IS NOT NULL", [currency])
             .whereNull('deleted_at')
@@ -1000,9 +1014,12 @@ async function getGiftList(req, res) {
             const rate = await db('currency').where({ currency_name: currency }).select('user_inr_rate').first();
             result.map(item => {
                 const amount = JSON.parse(item?.amount);
-                item.amount = Number(amount[currency])
+                item.amount = applyRateMultiplier(Number(amount[currency]), rateMultiplier)
                 item.currency = symbol
-                item.inr_amount = Number(amount[currency]) * Number(rate?.user_inr_rate || 1)
+                item.inr_amount = applyRateMultiplier(
+                    Number(amount[currency]) * Number(rate?.user_inr_rate || 1),
+                    rateMultiplier
+                )
             })
         }
         return res.status(200).json({
@@ -1177,4 +1194,23 @@ async function getReferalCode(req, res) {
     }
 }
 
-module.exports = { updateProfile, getProfile, getBalance, updateToken, updateAllowNotification, getAllowNotification, profileUpdate, makeAvtarString, deleteMyAccount, getRecharge, getRechargeBanner, getCookie, addUserCoin, scratchCard, getAstroCoinTasks, getUserCoins, getCoinRedeems, redeemCoin, getRecommendations, findIsFree, getUserStats, getCurrencyList, updateCurrency, getGiftList, getInboxMessages, getInboxDetail, getReferalCode };
+async function updatePackages(req, res) {
+    try {
+        const { packages } = req.body;
+        if (!packages) return res.status(400).json({ success: false, message: 'packages is required.' });
+
+        const user = await db('users')
+            .where({ id: req.userId })
+            .first();
+        if (!user) return res.status(400).json({ success: false, message: 'Please enter correct user.' });
+
+        await db('users').where({ id: user.id }).update({ packages });
+
+        return res.status(200).json({ success: true, data: null, message: 'Packages updated successfully' });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ success: false, message: 'Server error' });
+    }
+}
+
+module.exports = { updateProfile, getProfile, getBalance, updateToken, updateAllowNotification, getAllowNotification, profileUpdate, makeAvtarString, deleteMyAccount, getRecharge, getRechargeBanner, getCookie, addUserCoin, scratchCard, getAstroCoinTasks, getUserCoins, getCoinRedeems, redeemCoin, getRecommendations, findIsFree, getUserStats, getCurrencyList, updateCurrency, getGiftList, getInboxMessages, getInboxDetail, getReferalCode, updatePackages };

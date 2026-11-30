@@ -8,7 +8,9 @@ const { RtcTokenBuilder, RtcRole } = require('agora-access-token');
 const { channelLeave, geneateToken } = require('./agoraController');
 const { balanceCut } = require('./chatController');
 const { getCurrencySymbolByCurrency } = require('../utils/countryCurrencyMap');
-const { convertCurrency } = require('../utils/decodeJWT');
+const { convertCurrency, roundMoney } = require('../utils/decodeJWT');
+const { getUserRateMultiplier, applyRateMultiplier } = require('../utils/rateMultiplier');
+const { getWalletPanditRate } = require('../utils/userPanditRate');
 
 require('dotenv').config();
 
@@ -216,9 +218,10 @@ async function listLive(req, res) {
         const data = await Promise.all(
             rows.map(async (r) => {
                 const isFollow = followData.find(i => i.pandit_id == r.pandit_id);
-                const userCurrency = await db('users').where({ id: Number(req.userId) }).select('default_currency').first();
+                const userCurrency = await db('users').where({ id: Number(req.userId) }).select('default_currency', 'rate_multiplier').first();
                 const currency = await getCurrencySymbolByCurrency(userCurrency?.default_currency || "INR");
                 const currencyData = await db('currency').select('currency_name', 'pandit_inr_rate').where({ currency_name: userCurrency?.default_currency || 'INR' }).first();
+                const rateMultiplier = getUserRateMultiplier(userCurrency);
 
                 return {
                     channel_id: r.channel_id,
@@ -240,8 +243,10 @@ async function listLive(req, res) {
                         rating_3: r.rating_3,
                         rating_4: r.rating_4,
                         rating_5: r.rating_5,
-                        final_chat_call_rate: convertCurrency(r.final_chat_call_rate, (currencyData?.pandit_inr_rate || 1)),
-                        // final_chat_call_rate: r.final_chat_call_rate,
+                        final_chat_call_rate: convertCurrency(
+                            applyRateMultiplier(r.final_chat_call_rate, rateMultiplier),
+                            (currencyData?.pandit_inr_rate || 1)
+                        ),
                         currency
                     }
                 };
@@ -311,7 +316,7 @@ async function joinLive(req, res) {
             username: joinedUserName ?? u?.name ?? null,
             profile: u?.profile ?? null,
             avatar: u?.avatar ?? null,
-            balance: u?.balance ?? 0,
+            balance: roundMoney(u?.balance ?? 0),
             joined_user_ids,
             viewer_count,
             rtc_uid: uid,
@@ -430,7 +435,7 @@ async function sendLiveChatUser(req, res) {
 
         saved.profile = u?.profile
         saved.avatar = u?.avatar
-        saved.balance = u?.balance
+        saved.balance = roundMoney(u?.balance || 0)
         saved.profile_id = profile_id?.id
         // console.log("saved", saved);
         const joined_user_ids = await readJoinedUserIds(channel_id);
@@ -573,13 +578,16 @@ async function createMediaOrder(req, res) {
             }
         }
         const currencyData = await db('currency').select('currency_name', 'user_inr_rate', 'pandit_inr_rate').where({ currency_name: user?.default_currency || "INR" }).first();
-        let panditRate = convertCurrency(pandit?.final_chat_call_rate, (currencyData?.pandit_inr_rate || 1));
-        panditRate = Number(panditRate) * Number(currencyData?.user_inr_rate || 1)
-        const userBalance = user?.balance
+        let rate = getWalletPanditRate(
+            pandit?.final_chat_call_rate,
+            user,
+            currencyData?.pandit_inr_rate || 1,
+            currencyData?.user_inr_rate || 1
+        );
+        const userBalance = roundMoney(user?.balance);
 
-        let duration = Math.floor(Number(Number(userBalance)) / Number(panditRate));
-        let deduction = Number(duration) * Number(panditRate)
-        let rate = panditRate;
+        let duration = Math.floor(Number(userBalance) / Number(rate));
+        let deduction = roundMoney(Number(duration) * Number(rate));
         const settings = await db('settings').first();
         const isFreeOrderAvail = user?.is_free_order_available || false
 
@@ -621,8 +629,8 @@ async function createMediaOrder(req, res) {
             // }
             // deduction = currencyItem?.amount
             const payment = await db('payments').where({ user_id: req.userId, status: "success" }).whereNot('offer_amount', 0).first();
-            duration = Math.floor(Number(Number(user?.offer_amount)) / Number(panditRate));
-            deduction = Number(payment?.amount)
+            duration = Math.floor(Number(roundMoney(user?.offer_amount)) / Number(rate));
+            deduction = roundMoney(payment?.amount)
         }
 
         const orderId = `${new Date().getTime().toString()}${Math.floor(100000 + Math.random() * 900000).toString()}`;
