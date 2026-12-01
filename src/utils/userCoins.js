@@ -305,7 +305,7 @@ async function claimScratchCard(userId, payload = {}) {
         if (formatDateOnly(row?.scratch_date) === today) {
             return {
                 already: true,
-                is_coin: true,
+                is_coin: null,
                 value: 0,
                 coin: Number(user.coin || 0),
                 freeze: Number(row?.freeze || 0),
@@ -316,11 +316,12 @@ async function claimScratchCard(userId, payload = {}) {
         const settings = await trx('settings').select('scratch_card_rewards').first();
         const prizes = getScratchPrizes(settings);
         const now = new Date();
-        const freeze = Number(row?.freeze || 0);
+        let freeze = Number(row?.freeze || 0);
         let coin = Number(user.coin || 0);
         let value = Math.round(Number(payload.value));
 
         if (isCoin) {
+            // { is_coin: true, value: 10 } → must exist in settings.scratch_card_rewards
             const prize = prizes.find((p) => p.is_coin && Number(p.value) === value);
             if (!prize) {
                 const err = new Error('Invalid scratch card value.');
@@ -331,7 +332,7 @@ async function claimScratchCard(userId, payload = {}) {
             await trx('users').where({ id: userId }).increment('coin', value);
             coin += value;
         } else {
-            // freeze: client sends { is_coin: false, value: 0 }; apply freeze days from settings (default 1)
+            // { is_coin: false, value: 0 } → increment freeze count
             const freezePrize = prizes.find((p) => !p.is_coin);
             const freezeAdd = freezePrize ? Number(freezePrize.value) || 1 : 1;
             value = 0;
@@ -351,6 +352,7 @@ async function claimScratchCard(userId, payload = {}) {
             });
         } else {
             await trx('usercoins').where({ user_id: userId }).update({
+                freeze,
                 scratch_date: today,
                 updated_at: now,
             });
@@ -358,7 +360,7 @@ async function claimScratchCard(userId, payload = {}) {
 
         return {
             already: false,
-            is_coin: true,
+            is_coin: isCoin,
             value,
             coin,
             freeze,
