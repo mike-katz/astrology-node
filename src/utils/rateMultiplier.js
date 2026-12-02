@@ -39,7 +39,7 @@ function applyRateMultiplier(amount, multiplier) {
     return Number((Number(amount || 0) * m).toFixed(2));
 }
 
-/** Pick highest matching slab multiplier for an INR recharge amount. */
+/** Pick highest matching slab multiplier for an INR amount (total_deposit + recharge). */
 function getMultiplierForRechargeAmount(amountInr, slabsInput) {
     const amount = Number(amountInr || 0);
     if (!Number.isFinite(amount) || amount <= 0) return 1;
@@ -54,14 +54,17 @@ function getMultiplierForRechargeAmount(amountInr, slabsInput) {
 }
 
 /**
- * Upgrade user rate_multiplier from recharge amount (INR). Never decreases.
+ * Upgrade user rate_multiplier from (total_deposit + current recharge amount INR).
+ * Call before addUserTotalDeposit so current payment is not double-counted.
+ * Never decreases.
  * @returns {Promise<number>} final multiplier
  */
 async function upgradeUserRateMultiplier(userId, rechargeAmountInr, trx = db) {
     const settings = await trx('settings').select('rate_multiplier_slabs').first();
-    const next = getMultiplierForRechargeAmount(rechargeAmountInr, settings?.rate_multiplier_slabs);
-    const user = await trx('users').where({ id: userId }).select('id', 'rate_multiplier').first();
-    if (!user) return next;
+    const user = await trx('users').where({ id: userId }).select('id', 'rate_multiplier', 'total_deposit').first();
+    if (!user) return 1;
+    const slabAmount = Number(user.total_deposit || 0) + Number(rechargeAmountInr || 0);
+    const next = getMultiplierForRechargeAmount(slabAmount, settings?.rate_multiplier_slabs);
     const current = getUserRateMultiplier(user);
     const finalMultiplier = Math.max(current, next);
     if (finalMultiplier !== current) {
