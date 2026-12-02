@@ -1005,9 +1005,8 @@ async function updateCurrency(req, res) {
 
 async function getGiftList(req, res) {
     try {
-        const userDetail = await db('users').where({ id: Number(req.userId) }).select('default_currency', 'rate_multiplier').first();
+        const userDetail = await db('users').where({ id: Number(req.userId) }).select('default_currency').first();
         const currency = userDetail?.default_currency || 'INR'
-        const rateMultiplier = getUserRateMultiplier(userDetail);
         let result = await db('gifts')
             .whereRaw("(amount::jsonb)->>? IS NOT NULL", [currency])
             .whereNull('deleted_at')
@@ -1017,12 +1016,9 @@ async function getGiftList(req, res) {
             const rate = await db('currency').where({ currency_name: currency }).select('user_inr_rate').first();
             result.map(item => {
                 const amount = JSON.parse(item?.amount);
-                item.amount = applyRateMultiplier(Number(amount[currency]), rateMultiplier)
+                item.amount = Number(Number(amount[currency] || 0).toFixed(2))
                 item.currency = symbol
-                item.inr_amount = applyRateMultiplier(
-                    Number(amount[currency]) * Number(rate?.user_inr_rate || 1),
-                    rateMultiplier
-                )
+                item.inr_amount = Number((Number(amount[currency] || 0) * Number(rate?.user_inr_rate || 1)).toFixed(2))
             })
         }
         return res.status(200).json({
