@@ -16,11 +16,11 @@ function getDisplayPanditRate(inrAmount, userOrMultiplier, panditInrRate, curren
 
 /**
  * Wallet cut rate from the display rate.
- * displayRate * user_inr_rate — INR whole; others 2 decimals.
+ * displayRate * user_inr_rate — always 2dp INR wallet units (never whole-rupee Math.round).
  */
 function getWalletPanditRate(inrAmount, userOrMultiplier, panditInrRate, userInrRate, currency) {
     const displayRate = getDisplayPanditRate(inrAmount, userOrMultiplier, panditInrRate, currency);
-    return roundMoney(Number(displayRate) * Number(userInrRate || 1), currency);
+    return roundMoney(Number(displayRate) * Number(userInrRate || 1));
 }
 
 module.exports = {

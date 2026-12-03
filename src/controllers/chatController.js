@@ -478,7 +478,8 @@ async function balanceCut(user_id, order, end_time, place) {
                 return;
             }
 
-            const walletCurrency = user?.default_currency || lockedOrder?.currency || 'INR';
+            // Wallet math is always INR units with 2dp — never INR display Math.round here
+            // (INR whole-number rounding is only for API response display)
 
             // FIX 3: existingLog check — double cut prevent
             const existingLog = await trx('balancelogs')
@@ -513,20 +514,20 @@ async function balanceCut(user_id, order, end_time, place) {
             console.log("order.is_offer", order.is_offer);
             console.log("lockedOrder.is_offer", lockedOrder.is_offer);
             let deduction = 0;
-            let newBalance = roundMoney(user.balance, 'INR');
+            let newBalance = roundMoney(user.balance);
             let panditAmount = 0;
 
             if (isFreeOrder) {
-                deduction = roundMoney(user?.offer_amount, walletCurrency);
-                newBalance = roundMoney(Number(user.balance) - deduction, 'INR');
+                deduction = roundMoney(user?.offer_amount);
+                newBalance = roundMoney(Number(user.balance) - deduction);
                 const settings = await trx('settings').first();
-                const freeChatPerMinute = roundMoney(settings?.free_chat_amount_per_minute || 0, 'INR');
-                panditAmount = roundMoney(Number(diffMinutes) * Number(freeChatPerMinute), 'INR');
+                const freeChatPerMinute = roundMoney(settings?.free_chat_amount_per_minute || 0);
+                panditAmount = roundMoney(Number(diffMinutes) * Number(freeChatPerMinute));
             } else {
-                const perMinute = roundMoney(lockedOrder?.rate, walletCurrency);
-                deduction = roundMoney(Number(diffMinutes) * Number(perMinute), walletCurrency);
-                newBalance = roundMoney(Number(user.balance) - deduction, 'INR');
-                panditAmount = roundMoney((Number(deduction) * Number(panditDetail?.chat_call_share)) / 100, 'INR');
+                const perMinute = roundMoney(lockedOrder?.rate);
+                deduction = roundMoney(Number(diffMinutes) * Number(perMinute));
+                newBalance = roundMoney(Number(user.balance) - deduction);
+                panditAmount = roundMoney((Number(deduction) * Number(panditDetail?.chat_call_share)) / 100);
             }
 
             if (newBalance < 0) throw new Error('INSUFFICIENT_BALANCE');
@@ -686,22 +687,22 @@ async function balanceCut(user_id, order, end_time, place) {
                 });
 
             // 11. Balance log
-            const pandit_new_balance = roundMoney(Number(panditDetail?.balance) + Number(panditAmount), 'INR');
+            const pandit_new_balance = roundMoney(Number(panditDetail?.balance) + Number(panditAmount));
             const type = lockedOrder.type.charAt(0).toUpperCase() + lockedOrder.type.slice(1);
 
             await trx('balancelogs').insert({
                 place,
                 order_id: lockedOrder?.order_id,
                 user_id,
-                pandit_old_balance: roundMoney(panditDetail?.balance, 'INR'),
+                pandit_old_balance: roundMoney(panditDetail?.balance),
                 pandit_new_balance,
-                user_old_balance: roundMoney(user?.balance, 'INR'),
-                user_new_balance: roundMoney(newBalance, 'INR'),
+                user_old_balance: roundMoney(user?.balance),
+                user_new_balance: roundMoney(newBalance),
                 message: `${type} with ${panditDetail?.display_name} for ${diffMinutes} minutes`,
                 pandit_id: panditDetail?.id,
                 pandit_message: `${type} with ${user?.name} for ${diffMinutes} minutes`,
-                pandit_amount: roundMoney(panditAmount, 'INR'),
-                amount: roundMoney(-deduction, walletCurrency),
+                pandit_amount: roundMoney(panditAmount),
+                amount: roundMoney(-deduction),
                 type: lockedOrder?.type,
                 currency: lockedOrder?.currency || "INR"
             });
@@ -711,7 +712,7 @@ async function balanceCut(user_id, order, end_time, place) {
                 user_id,
                 pandit_id: lockedOrder?.pandit_id,
                 diffMinutes,
-                deduction: isFreeOrder ? 0 : roundMoney(deduction, walletCurrency),
+                deduction: isFreeOrder ? 0 : roundMoney(deduction),
                 place
             });
 
@@ -1081,10 +1082,10 @@ async function newCreateOrder(req, res) {
             currencyData?.user_inr_rate || 1,
             userCurrency
         );
-        const userBalance = roundMoney(user?.balance, 'INR');
+        const userBalance = roundMoney(user?.balance);
 
         let duration = Math.floor(Number(userBalance) / Number(rate));
-        let deduction = roundMoney(Number(duration) * Number(rate), userCurrency);
+        let deduction = roundMoney(Number(duration) * Number(rate));
         const settings = await db('settings').first();
         const isFreeOrderAvail = user?.is_free_order_available || false
         // if (count == 0 || isFreeOrderAvail) {
@@ -1126,8 +1127,8 @@ async function newCreateOrder(req, res) {
             //     item => item?.currency === (user?.default_currency || 'INR')
             // );
             const payment = await db('payments').where({ user_id: req.userId, status: "success" }).whereNot('offer_amount', 0).first();
-            duration = Math.floor(Number(roundMoney(user?.offer_amount, userCurrency)) / Number(rate));
-            deduction = roundMoney(payment?.amount, userCurrency)
+            duration = Math.floor(Number(roundMoney(user?.offer_amount)) / Number(rate));
+            deduction = roundMoney(payment?.amount)
 
             // if ((user?.balance) < currencyItem?.amount) {
             //     logger.info('order_create fail', { userId: req.userId, message: 'Please recharge your wallet.' });
@@ -1479,17 +1480,17 @@ async function orderAccept(req, res) {
         }
 
         const userDetail = await db('users').where({ id: order.user_id }).first();
-        const walletCurrency = userDetail?.default_currency || order?.currency || 'INR';
 
-        const orderRate = roundMoney(order?.rate, walletCurrency);
+        // Wallet rate/deduction always 2dp INR units — not display currency rounding
+        const orderRate = roundMoney(order?.rate);
         let duration = order?.duration;
-        let deduction = roundMoney(order?.deduction, walletCurrency);
+        let deduction = roundMoney(order?.deduction);
         if (!order.is_offer) {
             // const settings = await db('settings').first();
             // duration = Number(settings?.free_chat_minutes) || 0;
             // deduction = 0;
             // } else {
-            duration = Math.floor(Number(roundMoney(userDetail?.balance, 'INR')) / Number(orderRate));
+            duration = Math.floor(Number(roundMoney(userDetail?.balance)) / Number(orderRate));
             // console.log("duration", duration);
             if (!Number.isFinite(duration)) {
                 logger.info('order_acceptOrder fail', { userId: req.userId, orderId, message: 'Min. 5 min balance required.' });
@@ -1500,7 +1501,7 @@ async function orderAccept(req, res) {
                 logger.info('order_acceptOrder fail', { userId: req.userId, orderId, message: 'Min. 5 min balance required.' });
                 return res.status(400).json({ success: false, message: 'Balance could not be NaN.' });
             }
-            deduction = roundMoney(Number(duration) * Number(orderRate), walletCurrency);
+            deduction = roundMoney(Number(duration) * Number(orderRate));
             if (isNaN(deduction)) {
                 logger.info('order_acceptOrder fail', { userId: req.userId, orderId, message: 'Balance could not be NaN.' });
                 return res.status(400).json({ success: false, message: 'Balance could not be NaN.' });
@@ -1645,8 +1646,8 @@ function istDayStart(now = new Date()) {
 }
 
 function userCancelPenalty(order, seconds) {
-    const walletCurrency = order?.currency || 'INR';
-    const orderAmount = roundMoney(Number(order?.deduction || 0), walletCurrency);
+    // order.deduction is wallet INR units — always 2dp, never display Math.round
+    const orderAmount = roundMoney(Number(order?.deduction || 0));
     if (seconds <= 49) return { penalty: 0, percent: 0, orderAmount };
     if (order?.is_offer) {
         return seconds >= 120
@@ -1656,7 +1657,7 @@ function userCancelPenalty(order, seconds) {
     if (!Number.isFinite(orderAmount) || orderAmount <= 0) return { penalty: 0, percent: 0, orderAmount };
 
     const percent = seconds <= 70 ? 20 : seconds <= 100 ? 40 : 50;
-    return { penalty: roundMoney((orderAmount * percent) / 100, walletCurrency), percent, orderAmount };
+    return { penalty: roundMoney((orderAmount * percent) / 100), percent, orderAmount };
 }
 
 async function applyUserCancelPenalty(order, now) {
@@ -1694,7 +1695,7 @@ async function applyUserCancelPenalty(order, now) {
         const pandit = await trx('pandits').where({ id: order.pandit_id }).forUpdate().first();
         if (!pandit) return;
         const oldBalance = Number(pandit.balance || 0);
-        const newBalance = roundMoney(oldBalance - penalty, 'INR');
+        const newBalance = roundMoney(oldBalance - penalty);
         await trx('pandits').where({ id: pandit.id }).update({ balance: newBalance });
         await trx('balancelogs').insert({
             order_id: order.order_id,

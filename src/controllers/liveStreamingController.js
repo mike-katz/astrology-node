@@ -587,10 +587,10 @@ async function createMediaOrder(req, res) {
             currencyData?.user_inr_rate || 1,
             userCurrency
         );
-        const userBalance = roundMoney(user?.balance, 'INR');
+        const userBalance = roundMoney(user?.balance);
 
         let duration = Math.floor(Number(userBalance) / Number(rate));
-        let deduction = roundMoney(Number(duration) * Number(rate), userCurrency);
+        let deduction = roundMoney(Number(duration) * Number(rate));
         const settings = await db('settings').first();
         const isFreeOrderAvail = user?.is_free_order_available || false
 
@@ -632,8 +632,8 @@ async function createMediaOrder(req, res) {
             // }
             // deduction = currencyItem?.amount
             const payment = await db('payments').where({ user_id: req.userId, status: "success" }).whereNot('offer_amount', 0).first();
-            duration = Math.floor(Number(roundMoney(user?.offer_amount, userCurrency)) / Number(rate));
-            deduction = roundMoney(payment?.amount, userCurrency)
+            duration = Math.floor(Number(roundMoney(user?.offer_amount)) / Number(rate));
+            deduction = roundMoney(payment?.amount)
         }
 
         const orderId = `${new Date().getTime().toString()}${Math.floor(100000 + Math.random() * 900000).toString()}`;
