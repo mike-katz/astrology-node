@@ -1264,7 +1264,8 @@ async function sendNotification(token, username, chat_call_rate, panditId, type,
 
         const messages = replaceTemplate(template?.title, {
             user_name: username,
-            pandit_rate: roundMoney(chat_call_rate, currency),
+            // pandit_rate: roundMoney(chat_call_rate, currency),
+            pandit_rate: chat_call_rate,
             currency: symbol
         })
         logger.info("messages", messages);
