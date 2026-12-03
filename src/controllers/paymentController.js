@@ -95,9 +95,9 @@ function buildRechargeAmounts(amount, currencyRate, { skipGst } = {}) {
     const inrRate = Number(currencyRate?.user_inr_rate || 1);
     const withTaxUserCurrency = Number(amount);
 
-    const dbWithTax = roundMoney(withTaxUserCurrency * inrRate);
-    const dbGst = taxPercent > 0 ? roundMoney((dbWithTax * taxPercent) / currencyTax) : 0;
-    const dbAmount = roundMoney(dbWithTax - dbGst);
+    const dbWithTax = roundMoney(withTaxUserCurrency * inrRate, gatewayCurrency);
+    const dbGst = taxPercent > 0 ? roundMoney((dbWithTax * taxPercent) / currencyTax, gatewayCurrency) : 0;
+    const dbAmount = roundMoney(dbWithTax - dbGst, gatewayCurrency);
 
     const gatewayWithTax = withTaxUserCurrency;
     const gatewayAmountMinor = Math.round(gatewayWithTax * 100);
@@ -448,13 +448,14 @@ async function getPayment(req, res) {
 
             const currencyData = await db('currency').whereIn('currency_name', currencyArr);
             log?.map((item) => {
-                const currency = currencyData.find(i => i.currency_name == (item?.currency || "INR"))
-                const rate = currency?.user_inr_rate || 1
-                const icon = getCurrencySymbolByCurrency(item?.currency || 'INR')
+                const currencyRow = currencyData.find(i => i.currency_name == (item?.currency || "INR"))
+                const rate = currencyRow?.user_inr_rate || 1
+                const code = item?.currency || 'INR'
+                const icon = getCurrencySymbolByCurrency(code)
 
-                item.amount = convertCurrency(item.amount || 0, rate)
-                item.gst = convertCurrency(item.gst || 0, rate)
-                item.offer_amount = roundMoney(item.offer_amount || 0)
+                item.amount = convertCurrency(item.amount || 0, rate, code)
+                item.gst = convertCurrency(item.gst || 0, rate, code)
+                item.offer_amount = roundMoney(item.offer_amount || 0, code)
                 item.currency = icon
             });
         }
@@ -504,17 +505,18 @@ async function getTransactions(req, res) {
 
             const currencyData = await db('currency').whereIn('currency_name', currencyArr);
             log?.map((item) => {
-                const currency = currencyData.find(i => i.currency_name == (item?.currency || "INR"))
-                const rate = currency?.user_inr_rate || 1
-                const icon = getCurrencySymbolByCurrency(item?.currency || 'INR')
+                const currencyRow = currencyData.find(i => i.currency_name == (item?.currency || "INR"))
+                const rate = currencyRow?.user_inr_rate || 1
+                const code = item?.currency || 'INR'
+                const icon = getCurrencySymbolByCurrency(code)
 
-                item.amount = convertCurrency(item.amount || 0, rate)
-                item.gst = convertCurrency(item.gst || 0, rate)
-                item.user_old_balance = roundMoney(item.user_old_balance || 0)
-                item.user_new_balance = roundMoney(item.user_new_balance || 0)
-                item.pandit_amount = item.pandit_amount != null ? roundMoney(item.pandit_amount) : item.pandit_amount
-                item.pandit_old_balance = item.pandit_old_balance != null ? roundMoney(item.pandit_old_balance) : item.pandit_old_balance
-                item.pandit_new_balance = item.pandit_new_balance != null ? roundMoney(item.pandit_new_balance) : item.pandit_new_balance
+                item.amount = convertCurrency(item.amount || 0, rate, code)
+                item.gst = convertCurrency(item.gst || 0, rate, code)
+                item.user_old_balance = roundMoney(item.user_old_balance || 0, code)
+                item.user_new_balance = roundMoney(item.user_new_balance || 0, code)
+                item.pandit_amount = item.pandit_amount != null ? roundMoney(item.pandit_amount, code) : item.pandit_amount
+                item.pandit_old_balance = item.pandit_old_balance != null ? roundMoney(item.pandit_old_balance, code) : item.pandit_old_balance
+                item.pandit_new_balance = item.pandit_new_balance != null ? roundMoney(item.pandit_new_balance, code) : item.pandit_new_balance
                 item.currency = icon
             });
         }

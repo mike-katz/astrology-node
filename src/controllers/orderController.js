@@ -254,7 +254,7 @@ async function create(req, res) {
         if (token) {
             const waiting_time = pandit?.waiting_time == null ? true : false
 
-            const resposne = await sendNotification(token, user?.name, roundMoney(pandit?.final_chat_call_rate), panditId, type, waiting_time)
+            const resposne = await sendNotification(token, user?.name, roundMoney(pandit?.final_chat_call_rate, user?.default_currency || 'INR'), panditId, type, waiting_time)
             logger.info('resposne', resposne)
         }
         // socket.emit("emit_to_user_for_register", {
@@ -399,7 +399,7 @@ async function createFreeChat(req, res) {
 
         const notificationPromises = (panditRecords || [])
             .filter((p) => p?.token)
-            .map((p) => sendNotification(p.token, user?.name, roundMoney(settings?.free_chat_amount_per_minute), p.id, type, p.waiting_time == null, true));
+            .map((p) => sendNotification(p.token, user?.name, roundMoney(settings?.free_chat_amount_per_minute, 'INR'), p.id, type, p.waiting_time == null, true));
         if (notificationPromises.length) await Promise.all(notificationPromises);
 
         sendAutoMessage(profile, req.userId, orderId);
@@ -436,7 +436,7 @@ async function sendNotification(token, username, chat_call_rate, panditId, type,
 
         const messages = replaceTemplate(template?.title, {
             user_name: username,
-            pandit_rate: roundMoney(chat_call_rate)
+            pandit_rate: roundMoney(chat_call_rate, 'INR')
         })
         logger.info("messages", messages);
         if (token) {
@@ -577,12 +577,13 @@ const ORDER_LIST_STATUS_RANK_SQL = `
 
 const ORDER_LIST_MAX_LIMIT = 100;
 
-function formatOrderAmounts(order, userInrRate, currencySymbol) {
+function formatOrderAmounts(order, userInrRate, currencySymbol, currencyCode) {
     const rate = userInrRate || 1;
+    const code = currencyCode || 'INR';
     return {
         ...order,
-        rate: order?.rate != null ? convertCurrency(order.rate, rate) : order.rate,
-        deduction: order?.deduction != null ? convertCurrency(order.deduction, rate) : order.deduction,
+        rate: order?.rate != null ? convertCurrency(order.rate, rate, code) : order.rate,
+        deduction: order?.deduction != null ? convertCurrency(order.deduction, rate, code) : order.deduction,
         currency: currencySymbol,
     };
 }
@@ -684,9 +685,9 @@ async function list(req, res) {
             order = order.map((item, idx) => formatOrderAmounts({
                 ...item,
                 last_message: lastMessages[idx] || null,
-            }, userInrRate, currencySymbol));
+            }, userInrRate, currencySymbol, userCurrency));
         } else {
-            order = order.map((item) => formatOrderAmounts(item, userInrRate, currencySymbol));
+            order = order.map((item) => formatOrderAmounts(item, userInrRate, currencySymbol, userCurrency));
         }
 
         const count = countRows[0]?.count ?? 0;
@@ -1115,7 +1116,7 @@ async function sendGift(req, res) {
         logger.info('order_sendGift success', { userId: req.userId, pandit_id, amount: final, qty: quantity });
 
         if (is_live) {
-            const localDisplayAmount = convertCurrency(final, userInrRate);
+            const localDisplayAmount = convertCurrency(final, userInrRate, currency);
             const symbol = getCurrencySymbolByCurrency(currency);
             callEvent('emit_to_live_gift_send', {
                 key: `pandit_${pandit_id}`,

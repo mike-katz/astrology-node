@@ -179,9 +179,9 @@ function formatPanditResults(user, currency, currencyData, rateMultiplier = 1) {
     const panditInrRate = currencyData?.pandit_inr_rate || 1;
     return user.map(item => {
         item.currency = symbol;
-        item.chat_call_rate = getDisplayPanditRate(item.chat_call_rate, rateMultiplier, panditInrRate);
-        item.discounted_chat_call_rate = getDisplayPanditRate(item.discounted_chat_call_rate, rateMultiplier, panditInrRate);
-        item.final_chat_call_rate = getDisplayPanditRate(item.final_chat_call_rate, rateMultiplier, panditInrRate);
+        item.chat_call_rate = getDisplayPanditRate(item.chat_call_rate, rateMultiplier, panditInrRate, currency);
+        item.discounted_chat_call_rate = getDisplayPanditRate(item.discounted_chat_call_rate, rateMultiplier, panditInrRate, currency);
+        item.final_chat_call_rate = getDisplayPanditRate(item.final_chat_call_rate, rateMultiplier, panditInrRate, currency);
         item.govt_id = item?.govt_id ? deepParse(item?.govt_id) : [];
         item.available_for = item?.available_for ? deepParse(item?.available_for) : [];
         item.languages = item?.languages ? deepParse(item?.languages) : [];
@@ -518,9 +518,9 @@ async function getPanditDetail(req, res) {
 
     const currencyData = await db('currency').select('currency_name', 'pandit_inr_rate').where({ currency_name: currency || 'INR' }).first();
     if (currencyData) {
-        response.chat_call_rate = getDisplayPanditRate(user.chat_call_rate, rateMultiplier, currencyData?.pandit_inr_rate || 1);
-        response.discounted_chat_call_rate = getDisplayPanditRate(user.discounted_chat_call_rate, rateMultiplier, currencyData?.pandit_inr_rate || 1);
-        response.final_chat_call_rate = getDisplayPanditRate(user.final_chat_call_rate, rateMultiplier, currencyData?.pandit_inr_rate || 1);
+        response.chat_call_rate = getDisplayPanditRate(user.chat_call_rate, rateMultiplier, currencyData?.pandit_inr_rate || 1, currency);
+        response.discounted_chat_call_rate = getDisplayPanditRate(user.discounted_chat_call_rate, rateMultiplier, currencyData?.pandit_inr_rate || 1, currency);
+        response.final_chat_call_rate = getDisplayPanditRate(user.final_chat_call_rate, rateMultiplier, currencyData?.pandit_inr_rate || 1, currency);
     }
     const rate = currencyData?.pandit_inr_rate || 1;
     const symbol = getCurrencySymbolByCurrency(currency)
@@ -529,8 +529,8 @@ async function getPanditDetail(req, res) {
         id: item.id,
         remedy_id: item.remedy_id,
         name: item.name,
-        amount: convertCurrency(applyRateMultiplier(item.amount, rateMultiplier), rate),
-        discount: convertCurrency(applyRateMultiplier(item.discount || 0, rateMultiplier), rate),
+        amount: convertCurrency(applyRateMultiplier(item.amount, rateMultiplier), rate, currency),
+        discount: convertCurrency(applyRateMultiplier(item.discount || 0, rateMultiplier), rate, currency),
         currency: symbol,
         total_orders: Number(item.total_orders || 0),
         pooja_type: item.pooja_type,

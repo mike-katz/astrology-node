@@ -167,8 +167,8 @@ async function getRemedyItems(req, res) {
             id: item.id,
             remedy_id: item.remedy_id,
             name: item.name,
-            amount: convertCurrency(applyRateMultiplier(item.amount, rateMultiplier), rate),
-            discount: convertCurrency(applyRateMultiplier(item.discount || 0, rateMultiplier), rate),
+            amount: convertCurrency(applyRateMultiplier(item.amount, rateMultiplier), rate, currency),
+            discount: convertCurrency(applyRateMultiplier(item.discount || 0, rateMultiplier), rate, currency),
             currency: symbol,
             total_orders: Number(item.total_orders || 0),
             pooja_type: item.pooja_type,
@@ -309,8 +309,8 @@ async function getRemedyDetail(req, res) {
         if (Array.isArray(priceArray)) {
             priceArray = priceArray.map((p) => ({
                 ...p,
-                amount: convertCurrency(applyRateMultiplier(p?.amount || 0, rateMultiplier), rate),
-                discount: convertCurrency(applyRateMultiplier(p?.discount || 0, rateMultiplier), rate),
+                amount: convertCurrency(applyRateMultiplier(p?.amount || 0, rateMultiplier), rate, currency),
+                discount: convertCurrency(applyRateMultiplier(p?.discount || 0, rateMultiplier), rate, currency),
             }));
         } else {
             priceArray = item.price_array;
@@ -323,8 +323,8 @@ async function getRemedyDetail(req, res) {
             remedy_image: item.remedy_image,
             remedy_tag: item.remedy_tag,
             name: item.name,
-            amount: convertCurrency(applyRateMultiplier(item.amount, rateMultiplier), rate),
-            discount: convertCurrency(applyRateMultiplier(item.discount || 0, rateMultiplier), rate),
+            amount: convertCurrency(applyRateMultiplier(item.amount, rateMultiplier), rate, currency),
+            discount: convertCurrency(applyRateMultiplier(item.discount || 0, rateMultiplier), rate, currency),
             currency: symbol,
             tag: deepParse(item.tag),
             duration: item.duration,

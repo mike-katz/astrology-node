@@ -61,8 +61,9 @@ async function getProfile(req, res) {
     if (!user) return res.status(400).json({ success: false, message: 'Please enter correct user.' });
     user.language = user?.language ? JSON.parse(user?.language) : [];
     user.my_interest = user?.my_interest ? JSON.parse(user?.my_interest) : [];
-    user.balance = roundMoney(user?.balance);
-    user.offer_amount = roundMoney(user?.offer_amount);
+    const currencyCode = user?.default_currency || 'INR';
+    user.balance = roundMoney(user?.balance, currencyCode);
+    user.offer_amount = roundMoney(user?.offer_amount, currencyCode);
     return res.status(200).json({ success: true, data: user, message: 'Profile get Successfully' });
 }
 
@@ -214,8 +215,8 @@ async function getBalance(req, res) {
     const currency = user?.default_currency
     const currencyData = await db('currency').select('currency_name', 'user_inr_rate').where({ currency_name: currency }).first();
 
-    user.balance = convertCurrency(user?.balance, (currencyData?.user_inr_rate || 1));
-    user.offer_amount = roundMoney(user?.offer_amount);
+    user.balance = convertCurrency(user?.balance, (currencyData?.user_inr_rate || 1), currency);
+    user.offer_amount = roundMoney(user?.offer_amount, currency);
     const symbol = getCurrencySymbolByCurrency(currency)
     user.currency = symbol;
     user.rate_multiplier_enabled = user.rate_multiplier_enabled !== false;
@@ -406,6 +407,9 @@ async function getRechargeBanner(req, res) {
             const orderIds = rows.map(r => r.id).filter(Boolean);
             const panditIds = [...new Set(rows.map(r => r.pandit_id).filter(Boolean))];
 
+            const bannerUser = await db('users').where({ id: userId }).select('default_currency').first();
+            const bannerCurrency = bannerUser?.default_currency || 'INR';
+
             let last_orders = [];
             if (orderIds.length > 0) {
                 const orders = await db('orders').whereIn('id', orderIds).orderBy('id', 'desc');
@@ -426,11 +430,11 @@ async function getRechargeBanner(req, res) {
                         status: order.status ?? null,
                         type: order.type ?? null,
                         isAccept: order.is_accept ?? null,
-                        rate: order.rate != null ? roundMoney(order.rate) : null,
+                        rate: order.rate != null ? roundMoney(order.rate, bannerCurrency) : null,
                         endTime: order.end_time ? new Date(order.end_time).toISOString() : null,
                         startTime: order.start_time ? new Date(order.start_time).toISOString() : null,
                         duration: order.duration ?? null,
-                        deduction: order.deduction != null ? roundMoney(order.deduction) : null,
+                        deduction: order.deduction != null ? roundMoney(order.deduction, bannerCurrency) : null,
                         deletedAt: order.deleted_at ? new Date(order.deleted_at).toISOString() : null,
                         createdAt: order.created_at ? new Date(order.created_at).toISOString() : null,
                         profileId: order.profile_id ?? null,
@@ -622,7 +626,7 @@ async function getCoinRedeems(req, res) {
         const data = rows.map((row) => ({
             id: row.id,
             coin: Number(row.coin),
-            amount: convertCurrency(row.amount, rate),
+            amount: convertCurrency(row.amount, rate, currency),
             is_jackpot: Boolean(row.is_jackpot),
             currency: symbol,
         }));
@@ -716,8 +720,8 @@ async function redeemCoin(req, res) {
             data: {
                 coin: result.coin,
                 redeemed_coin: result.redeemed_coin,
-                amount: convertCurrency(result.amount, currencyData?.user_inr_rate || 1),
-                balance: convertCurrency(result.balance, currencyData?.user_inr_rate || 1),
+                amount: convertCurrency(result.amount, currencyData?.user_inr_rate || 1, currency),
+                balance: convertCurrency(result.balance, currencyData?.user_inr_rate || 1, currency),
                 currency: symbol,
             },
             message: 'Coins redeemed successfully',
@@ -742,6 +746,8 @@ async function getRecommendations(req, res) {
         const offset = (page - 1) * limit;
 
         const filter = { user_id: req.userId };
+        const userRow = await db('users').where({ id: req.userId }).select('default_currency').first();
+        const currencyCode = userRow?.default_currency || 'INR';
 
         // Filter by category if provided
 
@@ -769,8 +775,8 @@ async function getRecommendations(req, res) {
         const totalPages = Math.ceil(total / limit);
         const results = (blogs || []).map((b) => ({
             ...b,
-            main_price: roundMoney(b.main_price),
-            price: roundMoney(b.price),
+            main_price: roundMoney(b.main_price, currencyCode),
+            price: roundMoney(b.price, currencyCode),
         }));
         const response = {
             page,
@@ -825,9 +831,10 @@ async function findIsFree(req, res) {
                     item => item?.currency === (existing?.default_currency || 'INR')
                 );
                 if (currencyItem) {
-                    currencyItem.currency = getCurrencySymbolByCurrency(currencyItem?.currency)
-                    currencyItem.amount = roundMoney(currencyItem.amount)
-                    currencyItem.offer_amount = roundMoney(currencyItem.offer_amount)
+                    const offerCurrency = currencyItem?.currency || existing?.default_currency || 'INR';
+                    currencyItem.currency = getCurrencySymbolByCurrency(offerCurrency)
+                    currencyItem.amount = roundMoney(currencyItem.amount, offerCurrency)
+                    currencyItem.offer_amount = roundMoney(currencyItem.offer_amount, offerCurrency)
                     response.is_offer = true
                     response.offer_detail = currencyItem
                 }
@@ -1016,9 +1023,9 @@ async function getGiftList(req, res) {
             const rate = await db('currency').where({ currency_name: currency }).select('user_inr_rate').first();
             result.map(item => {
                 const amount = JSON.parse(item?.amount);
-                item.amount = Number(Number(amount[currency] || 0).toFixed(2))
+                item.amount = roundMoney(amount[currency] || 0, currency)
                 item.currency = symbol
-                item.inr_amount = Number((Number(amount[currency] || 0) * Number(rate?.user_inr_rate || 1)).toFixed(2))
+                item.inr_amount = roundMoney((Number(amount[currency] || 0) * Number(rate?.user_inr_rate || 1)), 'INR')
             })
         }
         return res.status(200).json({
@@ -1178,7 +1185,7 @@ async function getReferalCode(req, res) {
         if (win) {
             const currencyData = await db('currency').select('currency_name', 'user_inr_rate').where({ currency_name: user.default_currency || 'INR' }).first();
             if (currencyData) {
-                response.amount = convertCurrency(win.amount, (currencyData?.user_inr_rate || 1));
+                response.amount = convertCurrency(win.amount, (currencyData?.user_inr_rate || 1), user.default_currency || 'INR');
                 response.symbol = getCurrencySymbolByCurrency(user.default_currency)
             }
         }

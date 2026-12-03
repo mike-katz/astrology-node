@@ -326,15 +326,16 @@ async function getDetail(req, res) {
             order = await db('pandits').where({ id: orderDetail?.pandit_id }).first();
         }
         const userDetail = await db('users').where({ id: req.userId }).select('default_currency', 'rate_multiplier', 'rate_multiplier_enabled').first();
-        const currencyData = await db('currency').select('pandit_inr_rate', 'user_inr_rate').where({ currency_name: userDetail?.default_currency || 'INR' }).first();
+        const userCurrency = userDetail?.default_currency || 'INR';
+        const currencyData = await db('currency').select('pandit_inr_rate', 'user_inr_rate').where({ currency_name: userCurrency }).first();
         const finalAmount = orderDetail?.rate != null
-            ? convertCurrency(orderDetail.rate, currencyData?.user_inr_rate || 1)
-            : getDisplayPanditRate(order?.final_chat_call_rate, userDetail, currencyData?.pandit_inr_rate || 1);
+            ? convertCurrency(orderDetail.rate, currencyData?.user_inr_rate || 1, userCurrency)
+            : getDisplayPanditRate(order?.final_chat_call_rate, userDetail, currencyData?.pandit_inr_rate || 1, userCurrency);
         const response = {
             id: panditId, name: order?.display_name, status: order?.status, profile: order?.profile, isOnline: order?.chat, is_free: orderDetail?.is_free, pandit_id: orderDetail?.pandit_id,
-            discounted_chat_call_rate: getDisplayPanditRate(order?.discounted_chat_call_rate, userDetail, currencyData?.pandit_inr_rate || 1),
+            discounted_chat_call_rate: getDisplayPanditRate(order?.discounted_chat_call_rate, userDetail, currencyData?.pandit_inr_rate || 1, userCurrency),
             final_chat_call_rate: finalAmount,
-            chat_call_rate: getDisplayPanditRate(order?.chat_call_rate, userDetail, currencyData?.pandit_inr_rate || 1),
+            chat_call_rate: getDisplayPanditRate(order?.chat_call_rate, userDetail, currencyData?.pandit_inr_rate || 1, userCurrency),
             tag: order?.tag,
             rating_1: order?.rating_1,
             rating_2: order?.rating_2,
@@ -477,6 +478,8 @@ async function balanceCut(user_id, order, end_time, place) {
                 return;
             }
 
+            const walletCurrency = user?.default_currency || lockedOrder?.currency || 'INR';
+
             // FIX 3: existingLog check — double cut prevent
             const existingLog = await trx('balancelogs')
                 .where({ order_id: lockedOrder.order_id })
@@ -510,20 +513,20 @@ async function balanceCut(user_id, order, end_time, place) {
             console.log("order.is_offer", order.is_offer);
             console.log("lockedOrder.is_offer", lockedOrder.is_offer);
             let deduction = 0;
-            let newBalance = roundMoney(user.balance);
+            let newBalance = roundMoney(user.balance, 'INR');
             let panditAmount = 0;
 
             if (isFreeOrder) {
-                deduction = roundMoney(user?.offer_amount);
-                newBalance = roundMoney(Number(user.balance) - deduction);
+                deduction = roundMoney(user?.offer_amount, walletCurrency);
+                newBalance = roundMoney(Number(user.balance) - deduction, 'INR');
                 const settings = await trx('settings').first();
-                const freeChatPerMinute = roundMoney(settings?.free_chat_amount_per_minute || 0);
-                panditAmount = roundMoney(Number(diffMinutes) * Number(freeChatPerMinute));
+                const freeChatPerMinute = roundMoney(settings?.free_chat_amount_per_minute || 0, 'INR');
+                panditAmount = roundMoney(Number(diffMinutes) * Number(freeChatPerMinute), 'INR');
             } else {
-                const perMinute = roundMoney(lockedOrder?.rate);
-                deduction = roundMoney(Number(diffMinutes) * Number(perMinute));
-                newBalance = roundMoney(Number(user.balance) - deduction);
-                panditAmount = roundMoney((Number(deduction) * Number(panditDetail?.chat_call_share)) / 100);
+                const perMinute = roundMoney(lockedOrder?.rate, walletCurrency);
+                deduction = roundMoney(Number(diffMinutes) * Number(perMinute), walletCurrency);
+                newBalance = roundMoney(Number(user.balance) - deduction, 'INR');
+                panditAmount = roundMoney((Number(deduction) * Number(panditDetail?.chat_call_share)) / 100, 'INR');
             }
 
             if (newBalance < 0) throw new Error('INSUFFICIENT_BALANCE');
@@ -683,22 +686,22 @@ async function balanceCut(user_id, order, end_time, place) {
                 });
 
             // 11. Balance log
-            const pandit_new_balance = roundMoney(Number(panditDetail?.balance) + Number(panditAmount));
+            const pandit_new_balance = roundMoney(Number(panditDetail?.balance) + Number(panditAmount), 'INR');
             const type = lockedOrder.type.charAt(0).toUpperCase() + lockedOrder.type.slice(1);
 
             await trx('balancelogs').insert({
                 place,
                 order_id: lockedOrder?.order_id,
                 user_id,
-                pandit_old_balance: roundMoney(panditDetail?.balance),
+                pandit_old_balance: roundMoney(panditDetail?.balance, 'INR'),
                 pandit_new_balance,
-                user_old_balance: roundMoney(user?.balance),
-                user_new_balance: roundMoney(newBalance),
+                user_old_balance: roundMoney(user?.balance, 'INR'),
+                user_new_balance: roundMoney(newBalance, 'INR'),
                 message: `${type} with ${panditDetail?.display_name} for ${diffMinutes} minutes`,
                 pandit_id: panditDetail?.id,
                 pandit_message: `${type} with ${user?.name} for ${diffMinutes} minutes`,
-                pandit_amount: roundMoney(panditAmount),
-                amount: roundMoney(-deduction),
+                pandit_amount: roundMoney(panditAmount, 'INR'),
+                amount: roundMoney(-deduction, walletCurrency),
                 type: lockedOrder?.type,
                 currency: lockedOrder?.currency || "INR"
             });
@@ -708,7 +711,7 @@ async function balanceCut(user_id, order, end_time, place) {
                 user_id,
                 pandit_id: lockedOrder?.pandit_id,
                 diffMinutes,
-                deduction: isFreeOrder ? 0 : roundMoney(deduction),
+                deduction: isFreeOrder ? 0 : roundMoney(deduction, walletCurrency),
                 place
             });
 
@@ -1062,23 +1065,26 @@ async function newCreateOrder(req, res) {
         //     .where({ user_id: req.userId })
         //     .whereIn('status', ['continue', 'completed', 'pending']);
 
-        const currencyData = await db('currency').select('currency_name', 'user_inr_rate', 'pandit_inr_rate').where({ currency_name: user?.default_currency }).first();
+        const userCurrency = user?.default_currency || 'INR';
+        const currencyData = await db('currency').select('currency_name', 'user_inr_rate', 'pandit_inr_rate').where({ currency_name: userCurrency }).first();
         // Same 2-decimal rate user sees on list → that exact rate is stored/cut on order
         const displayRate = getDisplayPanditRate(
             pandit?.final_chat_call_rate,
             user,
-            currencyData?.pandit_inr_rate || 1
+            currencyData?.pandit_inr_rate || 1,
+            userCurrency
         );
         let rate = getWalletPanditRate(
             pandit?.final_chat_call_rate,
             user,
             currencyData?.pandit_inr_rate || 1,
-            currencyData?.user_inr_rate || 1
+            currencyData?.user_inr_rate || 1,
+            userCurrency
         );
-        const userBalance = roundMoney(user?.balance);
+        const userBalance = roundMoney(user?.balance, 'INR');
 
         let duration = Math.floor(Number(userBalance) / Number(rate));
-        let deduction = roundMoney(Number(duration) * Number(rate));
+        let deduction = roundMoney(Number(duration) * Number(rate), userCurrency);
         const settings = await db('settings').first();
         const isFreeOrderAvail = user?.is_free_order_available || false
         // if (count == 0 || isFreeOrderAvail) {
@@ -1120,8 +1126,8 @@ async function newCreateOrder(req, res) {
             //     item => item?.currency === (user?.default_currency || 'INR')
             // );
             const payment = await db('payments').where({ user_id: req.userId, status: "success" }).whereNot('offer_amount', 0).first();
-            duration = Math.floor(Number(roundMoney(user?.offer_amount)) / Number(rate));
-            deduction = roundMoney(payment?.amount)
+            duration = Math.floor(Number(roundMoney(user?.offer_amount, userCurrency)) / Number(rate));
+            deduction = roundMoney(payment?.amount, userCurrency)
 
             // if ((user?.balance) < currencyItem?.amount) {
             //     logger.info('order_create fail', { userId: req.userId, message: 'Please recharge your wallet.' });
@@ -1149,7 +1155,7 @@ async function newCreateOrder(req, res) {
             deduction,
             type,
             profile_id,
-            currency: user?.default_currency,
+            currency: userCurrency,
             is_free: false,
             verify: false
         }
@@ -1183,7 +1189,7 @@ async function newCreateOrder(req, res) {
         // }
         // Emit same 2-decimal display rate user already saw on list
         saved.rate = displayRate;
-        saved.deduction = convertCurrency(deduction, (currencyData?.user_inr_rate || 1));
+        saved.deduction = convertCurrency(deduction, (currencyData?.user_inr_rate || 1), userCurrency);
         saved.currency = await getCurrencySymbolByCurrency(saved.currency || "INR")
         callEvent("emit_to_user_for_register", {
             key: `user_${req?.userId}`,
@@ -1257,7 +1263,7 @@ async function sendNotification(token, username, chat_call_rate, panditId, type,
 
         const messages = replaceTemplate(template?.title, {
             user_name: username,
-            pandit_rate: roundMoney(chat_call_rate),
+            pandit_rate: roundMoney(chat_call_rate, currency),
             currency: symbol
         })
         logger.info("messages", messages);
@@ -1473,16 +1479,17 @@ async function orderAccept(req, res) {
         }
 
         const userDetail = await db('users').where({ id: order.user_id }).first();
+        const walletCurrency = userDetail?.default_currency || order?.currency || 'INR';
 
-        const orderRate = roundMoney(order?.rate);
+        const orderRate = roundMoney(order?.rate, walletCurrency);
         let duration = order?.duration;
-        let deduction = roundMoney(order?.deduction);
+        let deduction = roundMoney(order?.deduction, walletCurrency);
         if (!order.is_offer) {
             // const settings = await db('settings').first();
             // duration = Number(settings?.free_chat_minutes) || 0;
             // deduction = 0;
             // } else {
-            duration = Math.floor(Number(roundMoney(userDetail?.balance)) / Number(orderRate));
+            duration = Math.floor(Number(roundMoney(userDetail?.balance, 'INR')) / Number(orderRate));
             // console.log("duration", duration);
             if (!Number.isFinite(duration)) {
                 logger.info('order_acceptOrder fail', { userId: req.userId, orderId, message: 'Min. 5 min balance required.' });
@@ -1493,7 +1500,7 @@ async function orderAccept(req, res) {
                 logger.info('order_acceptOrder fail', { userId: req.userId, orderId, message: 'Min. 5 min balance required.' });
                 return res.status(400).json({ success: false, message: 'Balance could not be NaN.' });
             }
-            deduction = roundMoney(Number(duration) * Number(orderRate));
+            deduction = roundMoney(Number(duration) * Number(orderRate), walletCurrency);
             if (isNaN(deduction)) {
                 logger.info('order_acceptOrder fail', { userId: req.userId, orderId, message: 'Balance could not be NaN.' });
                 return res.status(400).json({ success: false, message: 'Balance could not be NaN.' });
@@ -1638,7 +1645,8 @@ function istDayStart(now = new Date()) {
 }
 
 function userCancelPenalty(order, seconds) {
-    const orderAmount = roundMoney(Number(order?.deduction || 0));
+    const walletCurrency = order?.currency || 'INR';
+    const orderAmount = roundMoney(Number(order?.deduction || 0), walletCurrency);
     if (seconds <= 49) return { penalty: 0, percent: 0, orderAmount };
     if (order?.is_offer) {
         return seconds >= 120
@@ -1648,7 +1656,7 @@ function userCancelPenalty(order, seconds) {
     if (!Number.isFinite(orderAmount) || orderAmount <= 0) return { penalty: 0, percent: 0, orderAmount };
 
     const percent = seconds <= 70 ? 20 : seconds <= 100 ? 40 : 50;
-    return { penalty: roundMoney((orderAmount * percent) / 100), percent, orderAmount };
+    return { penalty: roundMoney((orderAmount * percent) / 100, walletCurrency), percent, orderAmount };
 }
 
 async function applyUserCancelPenalty(order, now) {
@@ -1686,7 +1694,7 @@ async function applyUserCancelPenalty(order, now) {
         const pandit = await trx('pandits').where({ id: order.pandit_id }).forUpdate().first();
         if (!pandit) return;
         const oldBalance = Number(pandit.balance || 0);
-        const newBalance = roundMoney(oldBalance - penalty);
+        const newBalance = roundMoney(oldBalance - penalty, 'INR');
         await trx('pandits').where({ id: pandit.id }).update({ balance: newBalance });
         await trx('balancelogs').insert({
             order_id: order.order_id,
@@ -1823,8 +1831,9 @@ async function orderReject(req, res) {
         //     });
         // }
         const user = await db('users').where({ id: req.userId }).select('default_currency').first();
-        const currencyData = await db('currency').select('user_inr_rate').where({ currency_name: user?.default_currency || 'INR' }).first();
-        const amount = convertCurrency(order?.deduction ?? order?.rate ?? 0, currencyData?.user_inr_rate || 1);
+        const rejectCurrency = user?.default_currency || 'INR';
+        const currencyData = await db('currency').select('user_inr_rate').where({ currency_name: rejectCurrency }).first();
+        const amount = convertCurrency(order?.deduction ?? order?.rate ?? 0, currencyData?.user_inr_rate || 1, rejectCurrency);
         logger.info('order_rejectOrder success', { userId: req.userId, order_id });
         return res.status(200).json({
             success: true,
@@ -1868,16 +1877,17 @@ async function newOrderDetail(req, res) {
             pandit = await db('pandits').where({ id: orderDetail?.pandit_id }).first();
         }
         const user = await db('users').where({ id: Number(req.userId) }).first();
-        const currencyDetail = await db('currency').where({ currency_name: user?.default_currency }).select('pandit_inr_rate', 'user_inr_rate').first();
+        const userCurrency = user?.default_currency || 'INR';
+        const currencyDetail = await db('currency').where({ currency_name: userCurrency }).select('pandit_inr_rate', 'user_inr_rate').first();
         // Prefer order.rate (already locked at create, 2dp) so detail matches cut
         const finalAmount = orderDetail?.rate != null
-            ? convertCurrency(orderDetail.rate, currencyDetail?.user_inr_rate || 1)
-            : getDisplayPanditRate(pandit?.final_chat_call_rate, user, currencyDetail?.pandit_inr_rate || 1);
+            ? convertCurrency(orderDetail.rate, currencyDetail?.user_inr_rate || 1, userCurrency)
+            : getDisplayPanditRate(pandit?.final_chat_call_rate, user, currencyDetail?.pandit_inr_rate || 1, userCurrency);
         const response = {
             id: orderDetail?.pandit_id, name: pandit?.display_name, status: pandit?.status, profile: pandit?.profile, isOnline: pandit?.chat, is_free: orderDetail?.is_free, pandit_id: orderDetail?.pandit_id,
-            discounted_chat_call_rate: getDisplayPanditRate(pandit?.discounted_chat_call_rate, user, currencyDetail?.pandit_inr_rate || 1),
+            discounted_chat_call_rate: getDisplayPanditRate(pandit?.discounted_chat_call_rate, user, currencyDetail?.pandit_inr_rate || 1, userCurrency),
             final_chat_call_rate: finalAmount,
-            chat_call_rate: getDisplayPanditRate(pandit?.chat_call_rate, user, currencyDetail?.pandit_inr_rate || 1),
+            chat_call_rate: getDisplayPanditRate(pandit?.chat_call_rate, user, currencyDetail?.pandit_inr_rate || 1, userCurrency),
             tag: pandit?.tag,
             rating_1: pandit?.rating_1,
             rating_2: pandit?.rating_2,
