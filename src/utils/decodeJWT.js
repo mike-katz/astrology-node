@@ -72,31 +72,44 @@ function deepParse(input) {
     return result;
 }
 
-/** Always return money with max 2 decimal places. */
-function roundMoney(value) {
+function isInrCurrency(currency) {
+    if (currency == null || currency === '') return false;
+    const c = String(currency).trim().toUpperCase();
+    return c === 'INR' || c === '₹' || c === 'RS' || c === 'RS.';
+}
+
+/**
+ * Money rounding for responses/calc.
+ * INR → whole rupees (no decimals). Other currencies → 2 decimals.
+ */
+function roundMoney(value, currency) {
     const n = Number(value);
     if (!Number.isFinite(n)) return 0;
+    if (isInrCurrency(currency)) return Math.round(n);
     return Number(n.toFixed(2));
 }
 
-function convertCurrency(amount, rate) {
+function convertCurrency(amount, rate, currency) {
     const r = Number(rate);
-    return roundMoney(Number(amount || 0) / (Number.isFinite(r) && r !== 0 ? r : 1));
+    return roundMoney(
+        Number(amount || 0) / (Number.isFinite(r) && r !== 0 ? r : 1),
+        currency
+    );
 }
 
 /** User wallet cut: (inrAmount / pandit_inr_rate) * user_inr_rate */
-function calculateUserChargeAmount(inrAmount, panditInrRate, userInrRate) {
+function calculateUserChargeAmount(inrAmount, panditInrRate, userInrRate, currency) {
     const pRate = Number(panditInrRate) || 1;
     const uRate = Number(userInrRate) || 1;
-    return roundMoney((Number(inrAmount || 0) / pRate) * uRate);
+    return roundMoney((Number(inrAmount || 0) / pRate) * uRate, currency);
 }
 
 /** Round known money keys on an object (mutates and returns). */
-function roundMoneyFields(obj, fields = []) {
+function roundMoneyFields(obj, fields = [], currency) {
     if (!obj || typeof obj !== 'object') return obj;
     for (const key of fields) {
         if (obj[key] != null && obj[key] !== '') {
-            obj[key] = roundMoney(obj[key]);
+            obj[key] = roundMoney(obj[key], currency);
         }
     }
     return obj;
@@ -147,6 +160,7 @@ module.exports = {
     socketParseEventData,
     isValidMobile,
     deepParse,
+    isInrCurrency,
     roundMoney,
     convertCurrency,
     calculateUserChargeAmount,

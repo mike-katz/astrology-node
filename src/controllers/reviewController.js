@@ -212,9 +212,10 @@ async function getReviewDetail(req, res) {
             return res.status(400).json({ success: false, message: 'Order not found.' });
         }
 
-        const currency = await db('currency').where({ currency_name: reviews?.currency || "INR" }).first();
-        reviews.rate = convertCurrency(reviews.rate, (currency?.user_inr_rate || 1));
-        reviews.deduction = convertCurrency(reviews.deduction, (currency?.user_inr_rate || 1));
+        const currencyCode = reviews?.currency || 'INR';
+        const currency = await db('currency').where({ currency_name: currencyCode }).first();
+        reviews.rate = convertCurrency(reviews.rate, (currency?.user_inr_rate || 1), currencyCode);
+        reviews.deduction = convertCurrency(reviews.deduction, (currency?.user_inr_rate || 1), currencyCode);
         const symbol = getCurrencySymbolByCurrency(currency?.currency_name)
         reviews.currency = symbol;
         return res.status(200).json({ success: true, data: reviews || {}, message: 'Review get Successfully' });

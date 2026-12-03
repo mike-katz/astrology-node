@@ -11,7 +11,7 @@ const { uploadImageToAzure, deleteFileFromAzure } = require('../utils/azureUploa
 const { sendSMS, verifySMS } = require('./authController');
 const { getClientIp } = require('../utils/getClientIp');
 const { getCurrencyByCountry, getCurrencySymbolByCurrency } = require('../utils/countryCurrencyMap');
-const { getUserRateMultiplier, applyRateMultiplier } = require('../utils/rateMultiplier');
+const { applyRateMultiplier } = require('../utils/rateMultiplier');
 const { getDisplayPanditRate } = require('../utils/userPanditRate');
 const geoip = require('geoip-lite');
 
@@ -176,13 +176,12 @@ function excludePanditIds(query, excludeIds) {
 
 function formatPanditResults(user, currency, currencyData, rateMultiplier = 1) {
     const symbol = getCurrencySymbolByCurrency(currency);
-    const multiplier = getUserRateMultiplier(rateMultiplier);
     const panditInrRate = currencyData?.pandit_inr_rate || 1;
     return user.map(item => {
         item.currency = symbol;
-        item.chat_call_rate = getDisplayPanditRate(item.chat_call_rate, multiplier, panditInrRate);
-        item.discounted_chat_call_rate = getDisplayPanditRate(item.discounted_chat_call_rate, multiplier, panditInrRate);
-        item.final_chat_call_rate = getDisplayPanditRate(item.final_chat_call_rate, multiplier, panditInrRate);
+        item.chat_call_rate = getDisplayPanditRate(item.chat_call_rate, rateMultiplier, panditInrRate, currency);
+        item.discounted_chat_call_rate = getDisplayPanditRate(item.discounted_chat_call_rate, rateMultiplier, panditInrRate, currency);
+        item.final_chat_call_rate = getDisplayPanditRate(item.final_chat_call_rate, rateMultiplier, panditInrRate, currency);
         item.govt_id = item?.govt_id ? deepParse(item?.govt_id) : [];
         item.available_for = item?.available_for ? deepParse(item?.available_for) : [];
         item.languages = item?.languages ? deepParse(item?.languages) : [];
@@ -247,12 +246,12 @@ async function getPandits(req, res) {
                             .where({ user_id: Number(userId) })
                             .whereIn('status', ['continue', 'completed', 'pending']);
                         isFree = count == 0 ? true : false;
-                        const userData = await db('users').select('language', 'default_currency', 'rate_multiplier').where({ id: Number(userId) }).first();
+                        const userData = await db('users').select('language', 'default_currency', 'rate_multiplier', 'rate_multiplier_enabled').where({ id: Number(userId) }).first();
                         console.log("userData", userData?.default_currency);
                         if (userData?.default_currency) {
                             currency = userData.default_currency
                         }
-                        rateMultiplier = getUserRateMultiplier(userData);
+                        rateMultiplier = userData;
                         if (isFree) {
                             language = userData?.language ? deepParse(userData?.language) : [] || []
                         }
@@ -505,11 +504,11 @@ async function getPanditDetail(req, res) {
         // console.log("verified", verified);
         if (verified?.userId) {
             const follow = await db('follows').where({ 'pandit_id': user?.id, 'user_id': verified?.userId }).first();
-            const userDetail = await db('users').where({ 'id': Number(verified?.userId) }).select('default_currency', 'rate_multiplier').first();
+            const userDetail = await db('users').where({ 'id': Number(verified?.userId) }).select('default_currency', 'rate_multiplier', 'rate_multiplier_enabled').first();
             if (userDetail?.default_currency) {
                 currency = userDetail.default_currency
             }
-            rateMultiplier = getUserRateMultiplier(userDetail);
+            rateMultiplier = userDetail;
             // console.log("user", user);
             if (follow) {
                 response.isFollow = true
@@ -519,9 +518,9 @@ async function getPanditDetail(req, res) {
 
     const currencyData = await db('currency').select('currency_name', 'pandit_inr_rate').where({ currency_name: currency || 'INR' }).first();
     if (currencyData) {
-        response.chat_call_rate = getDisplayPanditRate(user.chat_call_rate, rateMultiplier, currencyData?.pandit_inr_rate || 1);
-        response.discounted_chat_call_rate = getDisplayPanditRate(user.discounted_chat_call_rate, rateMultiplier, currencyData?.pandit_inr_rate || 1);
-        response.final_chat_call_rate = getDisplayPanditRate(user.final_chat_call_rate, rateMultiplier, currencyData?.pandit_inr_rate || 1);
+        response.chat_call_rate = getDisplayPanditRate(user.chat_call_rate, rateMultiplier, currencyData?.pandit_inr_rate || 1, currency);
+        response.discounted_chat_call_rate = getDisplayPanditRate(user.discounted_chat_call_rate, rateMultiplier, currencyData?.pandit_inr_rate || 1, currency);
+        response.final_chat_call_rate = getDisplayPanditRate(user.final_chat_call_rate, rateMultiplier, currencyData?.pandit_inr_rate || 1, currency);
     }
     const rate = currencyData?.pandit_inr_rate || 1;
     const symbol = getCurrencySymbolByCurrency(currency)
@@ -530,8 +529,8 @@ async function getPanditDetail(req, res) {
         id: item.id,
         remedy_id: item.remedy_id,
         name: item.name,
-        amount: convertCurrency(applyRateMultiplier(item.amount, rateMultiplier), rate),
-        discount: convertCurrency(applyRateMultiplier(item.discount || 0, rateMultiplier), rate),
+        amount: convertCurrency(applyRateMultiplier(item.amount, rateMultiplier), rate, currency),
+        discount: convertCurrency(applyRateMultiplier(item.discount || 0, rateMultiplier), rate, currency),
         currency: symbol,
         total_orders: Number(item.total_orders || 0),
         pooja_type: item.pooja_type,

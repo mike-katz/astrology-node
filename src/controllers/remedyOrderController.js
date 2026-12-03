@@ -88,6 +88,7 @@ async function getOrderByQuery(order_id, id) {
 }
 
 function formatOrderRow(order) {
+    const currencyCode = order.currency || 'INR';
     return {
         id: order.id,
         order_id: order.order_id,
@@ -97,9 +98,9 @@ function formatOrderRow(order) {
         remedy_id: order.remedy_id,
         pooja_name: order.pooja_name,
         pooja_type: order.pooja_type || null,
-        amount: roundMoney(order.amount),
-        discount: roundMoney(order.discount || 0),
-        final_amount: roundMoney(order.final_amount),
+        amount: roundMoney(order.amount, currencyCode),
+        discount: roundMoney(order.discount || 0, currencyCode),
+        final_amount: roundMoney(order.final_amount, currencyCode),
         currency: order.currency,
         join_mode: order.join_mode,
         status: order.status,
@@ -123,20 +124,21 @@ function formatOrderRow(order) {
         completed_at: order.completed_at,
         cancelled_at: order.cancelled_at,
         created_at: order.created_at,
-        ashirvad_amount: roundMoney(order.ashirvad_amount || 0),
+        ashirvad_amount: roundMoney(order.ashirvad_amount || 0, currencyCode),
         is_ashirvad: order.is_ashirvad,
     };
 }
 
 /** DB amounts are INR — convert for API display */
-function formatOrderRowDisplay(order, rate = 1, symbol = '₹') {
+function formatOrderRowDisplay(order, rate = 1, symbol = '₹', currencyCode) {
+    const code = currencyCode || order.currency || 'INR';
     const row = formatOrderRow(order);
     return {
         ...row,
-        amount: convertCurrency(row.amount, rate),
-        discount: convertCurrency(row.discount || 0, rate),
-        final_amount: convertCurrency(row.final_amount || 0, rate),
-        ashirvad_amount: convertCurrency(row.ashirvad_amount || 0, rate),
+        amount: convertCurrency(row.amount, rate, code),
+        discount: convertCurrency(row.discount || 0, rate, code),
+        final_amount: convertCurrency(row.final_amount || 0, rate, code),
+        ashirvad_amount: convertCurrency(row.ashirvad_amount || 0, rate, code),
         currency: symbol,
     };
 }
@@ -575,7 +577,7 @@ async function createOrder(req, res) {
 
         return res.status(200).json({
             success: true,
-            data: formatOrderRowDisplay(savedOrder, displayRate, getCurrencySymbolByCurrency(displayCurrency)),
+            data: formatOrderRowDisplay(savedOrder, displayRate, getCurrencySymbolByCurrency(displayCurrency), displayCurrency),
             message: 'Remedy order created successfully.',
         });
     } catch (err) {
@@ -945,10 +947,10 @@ async function cancelOrder(req, res) {
         });
 
         notifyPandit(order?.pandit_id, 'Remedy Order Cancelled', ``, { order_id: order.order_id });
-        const { rate, symbol } = await getUserDisplayRate(req.userId);
+        const { rate, symbol, currency: displayCurrency } = await getUserDisplayRate(req.userId);
         return res.status(200).json({
             success: true,
-            data: formatOrderRowDisplay(updated, rate, symbol),
+            data: formatOrderRowDisplay(updated, rate, symbol, displayCurrency || updated?.currency || 'INR'),
             message: 'Remedy order cancelled and amount refunded.',
         });
     } catch (err) {
@@ -1106,7 +1108,7 @@ async function getUserOrders(req, res) {
             const rate = rateMap[code] || 1;
             const symbol = getCurrencySymbolByCurrency(code);
             return {
-                ...formatOrderRowDisplay(row, rate, symbol),
+                ...formatOrderRowDisplay(row, rate, symbol, code),
                 pandit_name: row.pandit_name,
                 pandit_profile: row.pandit_profile,
                 duration: row.duration,
@@ -1245,7 +1247,8 @@ async function getOrderDetail(req, res) {
             orderData = formatOrderRowDisplay(
                 order,
                 currencyData?.user_inr_rate || 1,
-                getCurrencySymbolByCurrency(code)
+                getCurrencySymbolByCurrency(code),
+                code
             );
         }
 
