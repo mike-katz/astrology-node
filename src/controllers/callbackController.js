@@ -92,6 +92,8 @@ async function getRechargeBonus(user, paymentRow) {
  */
 async function razorpay(req, res) {
     logger.info('razorpay callback start');
+    logger.info('razorpay callback body', req.body);
+    logger.info('razorpay callback headers', req.headers);
     try {
         let rawBody;
         if (req.body instanceof Buffer) {

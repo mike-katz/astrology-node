@@ -26,11 +26,26 @@ function parseSlabs(raw) {
         .sort((a, b) => a.min - b.min || a.max - b.max);
 }
 
+/** users.rate_multiplier_enabled — false/0 → do not apply multiplier (treat as 1x). */
+function isRateMultiplierEnabled(flagOrUser) {
+    const flag = flagOrUser && typeof flagOrUser === 'object'
+        ? flagOrUser.rate_multiplier_enabled
+        : flagOrUser;
+    if (flag === false || flag === 'false' || flag === 0 || flag === '0') return false;
+    return true;
+}
+
+/**
+ * Effective user rate multiplier.
+ * If user object has rate_multiplier_enabled=false → always 1.
+ */
 function getUserRateMultiplier(userOrValue) {
-    const value = userOrValue && typeof userOrValue === 'object'
-        ? userOrValue.rate_multiplier
-        : userOrValue;
-    const m = Number(value == null ? 1 : value);
+    if (userOrValue && typeof userOrValue === 'object') {
+        if (!isRateMultiplierEnabled(userOrValue)) return 1;
+        const m = Number(userOrValue.rate_multiplier == null ? 1 : userOrValue.rate_multiplier);
+        return Number.isFinite(m) && m > 0 ? m : 1;
+    }
+    const m = Number(userOrValue == null ? 1 : userOrValue);
     return Number.isFinite(m) && m > 0 ? m : 1;
 }
 
@@ -76,6 +91,7 @@ async function upgradeUserRateMultiplier(userId, rechargeAmountInr, trx = db) {
 module.exports = {
     DEFAULT_SLABS,
     parseSlabs,
+    isRateMultiplierEnabled,
     getUserRateMultiplier,
     applyRateMultiplier,
     getMultiplierForRechargeAmount,

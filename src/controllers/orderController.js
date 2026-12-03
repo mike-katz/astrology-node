@@ -13,7 +13,6 @@ const { convertCurrency, roundMoney } = require('../utils/decodeJWT');
 const { getCurrencySymbolByCurrency } = require('../utils/countryCurrencyMap');
 const { consumeUserOfferRemaining } = require('../utils/userOfferBalance');
 const { addOrderLog } = require('../utils/orderLog');
-
 async function sendAutoMessage(profile, userId, orderId, panditId) {
     const panditIdNum = panditId != null && panditId !== '' ? Number(panditId) : null;
     let message = `Hi,\n Below are my details:
@@ -1057,7 +1056,7 @@ async function sendGift(req, res) {
             return res.status(400).json({ success: false, message: 'Invalid gift price.' });
         }
 
-        // Wallet is INR. Gift list shows local amount and inr_amount = local * user_inr_rate (no rate_multiplier).
+        // Wallet is INR. Gift has no rate_multiplier — local * user_inr_rate only.
         const currencyData = await db('currency').where({ currency_name: currency }).select('user_inr_rate').first();
         const userInrRate = Number(currencyData?.user_inr_rate || 1) || 1;
         const unitInr = Number((localUnit * userInrRate).toFixed(2));

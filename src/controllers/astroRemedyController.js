@@ -13,7 +13,7 @@ async function resolveUserCurrency(req) {
 
 async function resolveUserRateMultiplier(req) {
     if (!req.userId) return 1;
-    const userData = await db('users').select('rate_multiplier').where({ id: Number(req.userId) }).first();
+    const userData = await db('users').select('rate_multiplier', 'rate_multiplier_enabled').where({ id: Number(req.userId) }).first();
     return getUserRateMultiplier(userData);
 }
 

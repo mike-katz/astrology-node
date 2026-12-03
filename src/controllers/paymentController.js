@@ -112,7 +112,7 @@ function buildRechargeAmounts(amount, currencyRate, { skipGst } = {}) {
     };
 }
 
-async function initXpayPayment({ user, userId, amount, currencyRate, from, pooja_id ,callback}) {
+async function initXpayPayment({ user, userId, amount, currencyRate, from, pooja_id, callback }) {
     const publicKey = process.env.XPAY_PUBLIC_KEY;
     const secretKey = process.env.XPAY_SECRET_KEY;
     let callbackUrl = process.env.XPAY_CALLBACK_URL;
@@ -132,7 +132,7 @@ async function initXpayPayment({ user, userId, amount, currencyRate, from, pooja
     const receiptId = `rcpt_${userId}_${Date.now()}`;
     const mobile = String(user?.mobile || '').replace(/\D/g, '');
     const dummyMobile = String(Math.floor(1000000000 + Math.random() * 9000000000));
-    const contactNumber = `${user?.country_code || '+91'}${mobile.length === 10 ? mobile : dummyMobile}`;
+    const contactNumber = `${user?.country_code || '+91'}${dummyMobile}`;
     const { data: intent } = await axios.post(
         `${getXpayBaseUrl()}/payments/create-intent`,
         {
@@ -143,7 +143,7 @@ async function initXpayPayment({ user, userId, amount, currencyRate, from, pooja
             cancelUrl: cancelUrl || callbackUrl,
             customerDetails: {
                 name: user?.name || 'Customer',
-                email: user?.email || `user${user?.id}@astroguruji.com`,
+                email: `user${user?.id}@astroguruji.com`,
                 contactNumber,
             },
             customerReferenceId: String(user?.id),
@@ -252,7 +252,7 @@ async function getFirstRechargeOfferAmount(user, userAmount) {
 
     if (currencyItem) {
         const currency = await db('currency').where({ "currency_name": currencyItem?.currency }).first();
-        const amount = (Number(userAmount) / Number(currency?.user_inr_rate || 1)).toFixed(2);        
+        const amount = (Number(userAmount) / Number(currency?.user_inr_rate || 1)).toFixed(2);
         if (Number(amount) == Number(currencyItem.amount)) {
             offer_amount = Number(currencyItem.offer_amount) * Number(currency?.user_inr_rate);
         }
@@ -262,7 +262,7 @@ async function getFirstRechargeOfferAmount(user, userAmount) {
 
 /** Create payment order – INR → Razorpay, other currency → xPay */
 async function createRazorpayOrder(req, res) {
-    const { amount, from, pooja_id: rawPoojaId , callbackUrl} = req.body || {};
+    const { amount, from, pooja_id: rawPoojaId, callbackUrl } = req.body || {};
     const pooja_id = normalizePoojaId(rawPoojaId);
     logger.info('payment_createOrder', { userId: req.userId, amount });
     try {

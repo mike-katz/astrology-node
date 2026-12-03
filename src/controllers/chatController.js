@@ -5,7 +5,6 @@ const logger = require('log4js').getLogger(path.parse(__filename).name);
 const axios = require('axios');
 const { convertCurrency, roundMoney } = require('../utils/decodeJWT');
 const { getCurrencySymbolByCurrency } = require('../utils/countryCurrencyMap');
-const { getUserRateMultiplier, applyRateMultiplier } = require('../utils/rateMultiplier');
 const { getDisplayPanditRate, getWalletPanditRate } = require('../utils/userPanditRate');
 
 const { callEvent } = require("../socket");
@@ -326,7 +325,7 @@ async function getDetail(req, res) {
         if (!order && orderDetail?.pandit_id != null) {
             order = await db('pandits').where({ id: orderDetail?.pandit_id }).first();
         }
-        const userDetail = await db('users').where({ id: req.userId }).select('default_currency', 'rate_multiplier').first();
+        const userDetail = await db('users').where({ id: req.userId }).select('default_currency', 'rate_multiplier', 'rate_multiplier_enabled').first();
         const currencyData = await db('currency').select('pandit_inr_rate', 'user_inr_rate').where({ currency_name: userDetail?.default_currency || 'INR' }).first();
         const finalAmount = orderDetail?.rate != null
             ? convertCurrency(orderDetail.rate, currencyData?.user_inr_rate || 1)
@@ -1212,18 +1211,18 @@ async function newCreateOrder(req, res) {
         //     payload: [{ ...saved, name: pandit?.name, profile: pandit?.profile }],
         // });
 
-        // axios({
-        //     method: 'post',
-        //     url: process.env.ADMIN_CALLBACK_URL,
-        //     data: {
-        //         name: pandit?.display_name,
-        //         id: pandit?.id,
-        //         mobile: pandit?.mobile,
-        //         order_id: orderId,
-        //         type: "astrologer",
-        //         order_type: type
-        //     }
-        // });
+        axios({
+            method: 'post',
+            url: process.env.ADMIN_CALLBACK_URL,
+            data: {
+                name: pandit?.display_name,
+                id: pandit?.id,
+                mobile: pandit?.mobile,
+                order_id: orderId,
+                type: "astrologer",
+                order_type: type
+            }
+        });
         logger.info('order_create success', { userId: req.userId, orderId, panditId, type });
         return res.status(200).json({ success: true, data: { orderId }, message: 'Order create Successfully' });
     } catch (err) {

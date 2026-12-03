@@ -9,7 +9,7 @@ const { channelLeave, geneateToken } = require('./agoraController');
 const { balanceCut } = require('./chatController');
 const { getCurrencySymbolByCurrency } = require('../utils/countryCurrencyMap');
 const { convertCurrency, roundMoney } = require('../utils/decodeJWT');
-const { getUserRateMultiplier, applyRateMultiplier } = require('../utils/rateMultiplier');
+const { applyRateMultiplier } = require('../utils/rateMultiplier');
 const { getWalletPanditRate } = require('../utils/userPanditRate');
 
 require('dotenv').config();
@@ -218,10 +218,9 @@ async function listLive(req, res) {
         const data = await Promise.all(
             rows.map(async (r) => {
                 const isFollow = followData.find(i => i.pandit_id == r.pandit_id);
-                const userCurrency = await db('users').where({ id: Number(req.userId) }).select('default_currency', 'rate_multiplier').first();
+                const userCurrency = await db('users').where({ id: Number(req.userId) }).select('default_currency', 'rate_multiplier', 'rate_multiplier_enabled').first();
                 const currency = await getCurrencySymbolByCurrency(userCurrency?.default_currency || "INR");
                 const currencyData = await db('currency').select('currency_name', 'pandit_inr_rate').where({ currency_name: userCurrency?.default_currency || 'INR' }).first();
-                const rateMultiplier = getUserRateMultiplier(userCurrency);
 
                 return {
                     channel_id: r.channel_id,
@@ -244,7 +243,7 @@ async function listLive(req, res) {
                         rating_4: r.rating_4,
                         rating_5: r.rating_5,
                         final_chat_call_rate: convertCurrency(
-                            applyRateMultiplier(r.final_chat_call_rate, rateMultiplier),
+                            applyRateMultiplier(r.final_chat_call_rate, userCurrency),
                             (currencyData?.pandit_inr_rate || 1)
                         ),
                         currency
